@@ -1,5 +1,6 @@
 package br.com.rachaplus.api.application.service;
 
+import br.com.rachaplus.api.application.dto.AvaliacaoDTO;
 import br.com.rachaplus.api.application.dto.CreateRachaMemberDTO;
 import br.com.rachaplus.api.application.dto.RachaMemberResponseDTO;
 import br.com.rachaplus.api.application.dto.RachaResponseDTO;
@@ -104,24 +105,33 @@ public class RachaService {
     // ===================== MEMBROS =====================
 
     public List<RachaMemberResponseDTO> listMembers(UUID rachaId, Usuario requester) {
+        Racha racha = buscarRachaOuFalhar(rachaId);
         exigirMembro(rachaId, requester);
 
-        // Busca todas as avaliações do racha de uma vez e agrupa em memória
+        Esporte esporte = Esporte.deTexto(racha.getEsporte());
         List<Avaliacao> avaliacoes = avaliacaoService.listarDoRacha(rachaId);
 
-        Map<UUID, Long> totalPorMembro = avaliacoes.stream()
-                .collect(Collectors.groupingBy(a -> a.getAvaliado().getId(), Collectors.counting()));
+        Map<UUID, List<Avaliacao>> porMembro = avaliacoes.stream()
+                .collect(Collectors.groupingBy(a -> a.getAvaliado().getId()));
 
-        Map<UUID, Float> minhasNotas = avaliacoes.stream()
+        Map<UUID, Avaliacao> minhaPorMembro = avaliacoes.stream()
                 .filter(a -> a.getAvaliador().getId().equals(requester.getId()))
-                .collect(Collectors.toMap(a -> a.getAvaliado().getId(), Avaliacao::getNota));
+                .collect(Collectors.toMap(a -> a.getAvaliado().getId(), a -> a, (a1, a2) -> a2));
 
         return rachaMemberRepository.findAllByRachaId(rachaId)
                 .stream()
-                .map(member -> new RachaMemberResponseDTO(
-                        member,
-                        minhasNotas.get(member.getId()),
-                        totalPorMembro.getOrDefault(member.getId(), 0L)))
+                .map(member -> {
+                    List<Avaliacao> avs = porMembro.getOrDefault(member.getId(), List.of());
+                    Avaliacao minhaAv = minhaPorMembro.get(member.getId());
+                    return new RachaMemberResponseDTO(
+                            member,
+                            minhaAv != null ? minhaAv.getNota() : null,
+                            avaliacaoService.tipoDe(minhaAv),
+                            avaliacaoService.atributosDe(minhaAv, esporte),
+                            avaliacaoService.calcularMediaAtributos(member, avs),
+                            avs.size()
+                    );
+                })
                 .toList();
     }
 
@@ -145,7 +155,7 @@ public class RachaService {
         novoJogador.setRachaRating(0.0f);
         novoJogador = rachaMemberRepository.saveAndFlush(novoJogador);
 
-        // notaInicial vira a avaliação do Admin e o OVR passa a ser essa nota
+        // notaInicial vira a avaliação GERAL do Admin e o OVR passa a ser essa nota
         if (dto.notaInicial() != null) {
             avaliacaoService.avaliar(novoJogador, requester, dto.notaInicial());
             return new RachaMemberResponseDTO(novoJogador, dto.notaInicial(), 1);
@@ -160,9 +170,16 @@ public class RachaService {
         exigirAdmin(rachaId, requester);
         RachaMember member = buscarMembroDoRacha(rachaId, memberId);
 
+        Posicao posicaoAnterior = member.getPosicao();
+        Posicao novaPosicao = validarPosicao(dto.posicao(), racha);
+
         member.setNome(dto.nome());
-        member.setPosicao(validarPosicao(dto.posicao(), racha));
+        member.setPosicao(novaPosicao);
         member = rachaMemberRepository.save(member);
+
+        if (posicaoAnterior != novaPosicao) {
+            avaliacaoService.recalcularPorMudancaDePosicao(member);
+        }
 
         return montarResposta(member, requester);
     }
@@ -177,7 +194,7 @@ public class RachaService {
             throw new RegraNegocioException("Não é possível remover o admin do racha");
         }
 
-        // Remove as avaliações recebidas antes do jogador (FK avaliado_id)
+        // Remove as avaliações recebidas antes do jogador (FK avaliado_id e @ElementCollection)
         avaliacaoService.removerAvaliacoesDoMembro(member);
         rachaMemberRepository.delete(member);
     }
@@ -186,11 +203,16 @@ public class RachaService {
 
     @Transactional
     public RachaMemberResponseDTO avaliarJogador(UUID rachaId, UUID memberId, Float nota, Usuario requester) {
+        return avaliarJogador(rachaId, memberId, new AvaliacaoDTO(nota), requester);
+    }
+
+    @Transactional
+    public RachaMemberResponseDTO avaliarJogador(UUID rachaId, UUID memberId, AvaliacaoDTO dto, Usuario requester) {
         buscarRachaOuFalhar(rachaId);
         exigirMembro(rachaId, requester);
         RachaMember avaliado = buscarMembroDoRacha(rachaId, memberId);
 
-        avaliado = avaliacaoService.avaliar(avaliado, requester, nota);
+        avaliado = avaliacaoService.avaliar(avaliado, requester, dto);
 
         return montarResposta(avaliado, requester);
     }
@@ -271,9 +293,22 @@ public class RachaService {
     }
 
     private RachaMemberResponseDTO montarResposta(RachaMember member, Usuario requester) {
+        List<Avaliacao> avs = avaliacaoService.listarDoAvaliado(member.getId());
+        Avaliacao minhaAv = requester == null
+                ? null
+                : avs.stream()
+                        .filter(a -> a.getAvaliador().getId().equals(requester.getId()))
+                        .findFirst()
+                        .orElse(null);
+        Esporte esporte = Esporte.deTexto(member.getRacha().getEsporte());
+
         return new RachaMemberResponseDTO(
                 member,
-                avaliacaoService.notaDe(requester, member),
-                avaliacaoService.totalDe(member));
+                minhaAv != null ? minhaAv.getNota() : null,
+                avaliacaoService.tipoDe(minhaAv),
+                avaliacaoService.atributosDe(minhaAv, esporte),
+                avaliacaoService.calcularMediaAtributos(member, avs),
+                avs.size()
+        );
     }
 }
