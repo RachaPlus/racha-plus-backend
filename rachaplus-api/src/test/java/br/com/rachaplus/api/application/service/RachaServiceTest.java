@@ -1,14 +1,17 @@
 package br.com.rachaplus.api.application.service;
 
+import br.com.rachaplus.api.application.dto.AvaliacaoDTO;
 import br.com.rachaplus.api.application.dto.CreateRachaDTO;
 import br.com.rachaplus.api.application.dto.CreateRachaMemberDTO;
 import br.com.rachaplus.api.application.dto.RachaMemberResponseDTO;
 import br.com.rachaplus.api.application.dto.RachaResponseDTO;
+import br.com.rachaplus.api.domain.AtributoEsporte;
 import br.com.rachaplus.api.domain.Avaliacao;
 import br.com.rachaplus.api.domain.Posicao;
 import br.com.rachaplus.api.domain.Racha;
 import br.com.rachaplus.api.domain.RachaMember;
 import br.com.rachaplus.api.domain.RachaRole;
+import br.com.rachaplus.api.domain.TipoAvaliacao;
 import br.com.rachaplus.api.domain.Usuario;
 import br.com.rachaplus.api.domain.repository.AvaliacaoRepository;
 import br.com.rachaplus.api.domain.repository.PartidaRepository;
@@ -32,8 +35,8 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -152,6 +155,9 @@ class RachaServiceTest {
                     case "findAllByRachaId" -> avaliacoesStore.stream()
                             .filter(a -> a.getRacha().getId().equals(args[0]))
                             .toList();
+                    case "findAllByAvaliadoId" -> avaliacoesStore.stream()
+                            .filter(a -> a.getAvaliado().getId().equals(args[0]))
+                            .toList();
                     case "countByAvaliadoId" -> avaliacoesStore.stream()
                             .filter(a -> a.getAvaliado().getId().equals(args[0]))
                             .count();
@@ -164,6 +170,16 @@ class RachaServiceTest {
                     }
                     case "deleteAllByAvaliadoId" -> {
                         avaliacoesStore.removeIf(a -> a.getAvaliado().getId().equals(args[0]));
+                        yield null;
+                    }
+                    case "deleteAll" -> {
+                        @SuppressWarnings("unchecked")
+                        Iterable<Avaliacao> itens = (Iterable<Avaliacao>) args[0];
+                        Set<UUID> ids = new HashSet<>();
+                        for (Avaliacao a : itens) {
+                            ids.add(a.getId());
+                        }
+                        avaliacoesStore.removeIf(a -> ids.contains(a.getId()));
                         yield null;
                     }
                     default -> throw new UnsupportedOperationException(method.getName());
@@ -261,7 +277,6 @@ class RachaServiceTest {
                 new UsernamePasswordAuthenticationToken(owner, null, owner.getAuthorities())
         );
 
-        // 1. POST /api/v1/rachas com nome, descricao e esporte
         mockMvc.perform(post("/api/v1/rachas")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -280,7 +295,6 @@ class RachaServiceTest {
 
         UUID rachaId = rachasStore.keySet().iterator().next();
 
-        // 2. GET /api/v1/rachas devolvendo a lista padronizada com confirmados: 1
         mockMvc.perform(get("/api/v1/rachas"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(rachaId.toString()))
@@ -290,7 +304,6 @@ class RachaServiceTest {
                 .andExpect(jsonPath("$[0].confirmados").value(1))
                 .andExpect(jsonPath("$[0].dataCriacao").exists());
 
-        // 3. POST /api/v1/rachas/{id}/members retornando 201 Created sem NullPointerException
         mockMvc.perform(post("/api/v1/rachas/" + rachaId + "/members")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -307,7 +320,6 @@ class RachaServiceTest {
                 .andExpect(jsonPath("$.nomeJogador").value("Carlos"))
                 .andExpect(jsonPath("$.papel").value("PLAYER"));
 
-        // 4. Validação 400 Bad Request ao enviar esporte inválido
         mockMvc.perform(post("/api/v1/rachas")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -319,7 +331,7 @@ class RachaServiceTest {
                 .andExpect(status().isBadRequest());
     }
 
-    // ===================== Posições + Rating =====================
+    // ===================== Posições + Rating v1 & v2 =====================
 
     private Usuario logarAdmin() {
         Usuario admin = new Usuario();
@@ -354,7 +366,6 @@ class RachaServiceTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$[0].campo").value("posicao"));
 
-        // Posição válida para vôlei passa
         mockMvc.perform(post("/api/v1/rachas/" + racha.getId() + "/members")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -378,6 +389,7 @@ class RachaServiceTest {
                 .andExpect(jsonPath("$.usuarioId").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.nota").value(3.5))
                 .andExpect(jsonPath("$.minhaNota").value(3.5))
+                .andExpect(jsonPath("$.meuTipoAvaliacao").value("GERAL"))
                 .andExpect(jsonPath("$.totalAvaliacoes").value(1));
 
         mockMvc.perform(get("/api/v1/rachas/" + racha.getId() + "/members"))
@@ -403,7 +415,7 @@ class RachaServiceTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$[0].campo").value("notaInicial"));
 
-        assertEquals(1, membersStore.size()); // só o admin, nada foi salvo
+        assertEquals(1, membersStore.size());
     }
 
     @Test
@@ -421,10 +433,161 @@ class RachaServiceTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.nota").value(4.5))
                 .andExpect(jsonPath("$.minhaNota").value(4.5))
+                .andExpect(jsonPath("$.meuTipoAvaliacao").value("GERAL"))
                 .andExpect(jsonPath("$.totalAvaliacoes").value(1));
 
         assertEquals(1, avaliacoesStore.size());
         assertEquals(4.5f, avaliacoesStore.getFirst().getNota());
+    }
+
+    @Test
+    void deveCalcularAvaliacaoAvancadaERecalcularAoTrocarPosicao() throws Exception {
+        Usuario admin = logarAdmin();
+        Racha racha = rachaService.create("Basquete de Domingo", null, "BASQUETE", admin);
+        rachaService.adicionarJogador(racha.getId(), new CreateRachaMemberDTO("Rafael", "ARMADOR", null), admin);
+        UUID rafaelId = idDoJogador("Rafael");
+
+        // Pesos ARMADOR: FIN=0.15, ARR=0.20, CB=0.25, PAS=0.25, DEF=0.10, REB=0.05
+        // 4.0*0.15 + 4.5*0.20 + 5.0*0.25 + 4.5*0.25 + 3.5*0.10 + 2.5*0.05 = 4.35 -> 4.4
+        mockMvc.perform(put("/api/v1/rachas/" + racha.getId() + "/members/" + rafaelId + "/avaliacao")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "tipo": "AVANCADA",
+                                  "atributos": {
+                                    "FINALIZACAO": 4.0,
+                                    "ARREMESSO": 4.5,
+                                    "CONTROLE_BOLA": 5.0,
+                                    "PASSE": 4.5,
+                                    "DEFESA": 3.5,
+                                    "REBOTE": 2.5
+                                  }
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nota").value(4.4))
+                .andExpect(jsonPath("$.minhaNota").value(4.4))
+                .andExpect(jsonPath("$.meuTipoAvaliacao").value("AVANCADA"))
+                .andExpect(jsonPath("$.meusAtributos.CONTROLE_BOLA").value(5.0))
+                .andExpect(jsonPath("$.mediaAtributos.REBOTE").value(2.5))
+                .andExpect(jsonPath("$.totalAvaliacoes").value(1));
+
+        // Troca de ARMADOR para PIVO (FIN=0.25, ARR=0.05, CB=0.05, PAS=0.10, DEF=0.25, REB=0.30)
+        // 4.0*0.25 + 4.5*0.05 + 5.0*0.05 + 4.5*0.10 + 3.5*0.25 + 2.5*0.30 = 3.55 -> 3.6
+        mockMvc.perform(put("/api/v1/rachas/" + racha.getId() + "/members/" + rafaelId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "nome": "Rafael", "posicao": "PIVO" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.posicao").value("PIVO"))
+                .andExpect(jsonPath("$.nota").value(3.6))
+                .andExpect(jsonPath("$.minhaNota").value(3.6))
+                .andExpect(jsonPath("$.meuTipoAvaliacao").value("AVANCADA"))
+                .andExpect(jsonPath("$.mediaAtributos.CONTROLE_BOLA").value(5.0));
+
+        // Remoção de jogador com avaliação avançada não pode quebrar e limpa avaliações
+        mockMvc.perform(delete("/api/v1/rachas/" + racha.getId() + "/members/" + rafaelId))
+                .andExpect(status().isNoContent());
+        assertTrue(avaliacoesStore.isEmpty());
+    }
+
+    @Test
+    void deveRejeitarAtributoDeOutroEsporteEValidarLiberoSemAtaqueBloqueio() throws Exception {
+        Usuario admin = logarAdmin();
+        Racha basquete = rachaService.create("Basquete", null, "BASQUETE", admin);
+        rachaService.adicionarJogador(basquete.getId(), new CreateRachaMemberDTO("Rafael", "ARMADOR", null), admin);
+        UUID rafaelId = idDoJogador("Rafael");
+
+        mockMvc.perform(put("/api/v1/rachas/" + basquete.getId() + "/members/" + rafaelId + "/avaliacao")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "tipo": "AVANCADA",
+                                  "atributos": {
+                                    "FINALIZACAO": 4.0,
+                                    "ARREMESSO": 4.5,
+                                    "CONTROLE_BOLA": 5.0,
+                                    "PASSE": 4.5,
+                                    "DEFESA": 3.5,
+                                    "AGILIDADE": 4.0
+                                  }
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$[0].campo").value("atributos"));
+
+        Racha volei = rachaService.create("Vôlei", null, "VOLEI", admin);
+        rachaService.adicionarJogador(volei.getId(), new CreateRachaMemberDTO("Ana", "LIBERO", null), admin);
+        UUID anaId = idDoJogador("Ana");
+
+        // LIBERO: ATAQUE e BLOQUEIO têm peso 0 e são opcionais
+        mockMvc.perform(put("/api/v1/rachas/" + volei.getId() + "/members/" + anaId + "/avaliacao")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "tipo": "AVANCADA",
+                                  "atributos": {
+                                    "SAQUE": 4.0,
+                                    "RECEPCAO": 5.0,
+                                    "LEVANTAMENTO": 4.0,
+                                    "DEFESA_FUNDO": 4.5
+                                  }
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nota").value(4.7));
+    }
+
+    @Test
+    void deveCombinarAvaliacaoAvancadaEGeralETrocarModoNoUpsert() {
+        Usuario admin = logarAdmin();
+        Racha racha = rachaService.create("Futebol", null, "FUTEBOL", admin);
+        rachaService.adicionarJogador(racha.getId(), new CreateRachaMemberDTO("Carlos", "ATACANTE", null), admin);
+        UUID carlosId = idDoJogador("Carlos");
+
+        // Admin dá avaliação avançada (ATACANTE): FIN=5(0.35), PV=4(0.10), CB=4.5(0.20), DEF=2(0.05), FF=4(0.10), AGI=4.5(0.20) = 4.45 -> 4.5
+        RachaMemberResponseDTO r1 = rachaService.avaliarJogador(
+                racha.getId(),
+                carlosId,
+                new AvaliacaoDTO(TipoAvaliacao.AVANCADA, null, Map.of(
+                        "FINALIZACAO", 5.0f,
+                        "PASSE_VISAO", 4.0f,
+                        "CONTROLE_BOLA", 4.5f,
+                        "DEFESA", 2.0f,
+                        "FISICO_FORCA", 4.0f,
+                        "AGILIDADE", 4.5f
+                )),
+                admin
+        );
+        assertEquals(4.5f, r1.nota());
+        assertEquals(TipoAvaliacao.AVANCADA, r1.meuTipoAvaliacao());
+        assertEquals(5.0f, r1.mediaAtributos().get(AtributoEsporte.FINALIZACAO));
+
+        // Segundo avaliador dá avaliação GERAL = 3.5 -> média OVR = (4.5 + 3.5)/2 = 4.0, mas mediaAtributos mantém apenas a avançada
+        Usuario outro = new Usuario();
+        outro.setId(UUID.randomUUID());
+        outro.setUsername("outro");
+        RachaMember membroOutro = new RachaMember();
+        membroOutro.setId(UUID.randomUUID());
+        membroOutro.setRacha(racha);
+        membroOutro.setUser(outro);
+        membroOutro.setRole(RachaRole.PLAYER);
+        membersStore.add(membroOutro);
+
+        RachaMemberResponseDTO r2 = rachaService.avaliarJogador(racha.getId(), carlosId, new AvaliacaoDTO(3.5f), outro);
+        assertEquals(4.0f, r2.nota());
+        assertEquals(TipoAvaliacao.GERAL, r2.meuTipoAvaliacao());
+        assertNull(r2.meusAtributos());
+        assertEquals(2, r2.totalAvaliacoes());
+        assertEquals(5.0f, r2.mediaAtributos().get(AtributoEsporte.FINALIZACAO));
+
+        // Admin altera seu voto de AVANCADA -> GERAL (4.5): limpa meusAtributos e remove do mediaAtributos
+        RachaMemberResponseDTO r3 = rachaService.avaliarJogador(racha.getId(), carlosId, new AvaliacaoDTO(4.5f), admin);
+        assertEquals(4.0f, r3.nota());
+        assertEquals(TipoAvaliacao.GERAL, r3.meuTipoAvaliacao());
+        assertNull(r3.meusAtributos());
+        assertTrue(r3.mediaAtributos().isEmpty());
     }
 
     @Test
@@ -434,7 +597,6 @@ class RachaServiceTest {
         rachaService.adicionarJogador(racha.getId(), new CreateRachaMemberDTO("Carlos", "ATACANTE", 4.0f), admin);
         UUID carlosId = idDoJogador("Carlos");
 
-        // Segundo avaliador (próxima sprint: membro com usuário vinculado)
         Usuario outro = new Usuario();
         outro.setId(UUID.randomUUID());
         outro.setUsername("outro");
@@ -447,7 +609,6 @@ class RachaServiceTest {
 
         RachaMemberResponseDTO r = rachaService.avaliarJogador(racha.getId(), carlosId, 4.5f, outro);
 
-        // (4.0 + 4.5) / 2 = 4.25 -> 4.3
         assertEquals(4.3f, r.nota());
         assertEquals(4.5f, r.minhaNota());
         assertEquals(2, r.totalAvaliacoes());
@@ -492,7 +653,6 @@ class RachaServiceTest {
         assertTrue(membersStore.stream().noneMatch(m -> m.getId().equals(carlosId)));
         assertTrue(avaliacoesStore.isEmpty());
 
-        // Admin não pode ser removido
         UUID adminMemberId = membersStore.getFirst().getId();
         mockMvc.perform(delete("/api/v1/rachas/" + racha.getId() + "/members/" + adminMemberId))
                 .andExpect(status().isBadRequest());
@@ -512,7 +672,6 @@ class RachaServiceTest {
         mockMvc.perform(get("/api/v1/rachas/" + UUID.randomUUID()))
                 .andExpect(status().isNotFound());
 
-        // Outro usuário, que não é membro
         Usuario intruso = new Usuario();
         intruso.setId(UUID.randomUUID());
         intruso.setUsername("intruso");

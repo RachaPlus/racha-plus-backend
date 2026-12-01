@@ -112,14 +112,14 @@ public class RachaController {
         return ResponseEntity.noContent().build();
     }
 
-    @Operation(summary = "Avaliar jogador", description = "Cria ou atualiza a nota (0.5 a 5.0, passos de 0.5) do usuário logado para o jogador e recalcula o OVR")
+    @Operation(summary = "Avaliar jogador", description = "Cria ou atualiza a avaliação (GERAL ou AVANCADA por atributos) do usuário logado para o jogador e recalcula o OVR")
     @PutMapping("/{id}/members/{memberId}/avaliacao")
     public ResponseEntity<RachaMemberResponseDTO> rateMember(
             @PathVariable UUID id,
             @PathVariable UUID memberId,
             @RequestBody @Valid AvaliacaoDTO dto) {
         var user = usuarioLogado();
-        return ResponseEntity.ok(rachaService.avaliarJogador(id, memberId, dto.nota(), user));
+        return ResponseEntity.ok(rachaService.avaliarJogador(id, memberId, dto, user));
     }
 
     private Usuario usuarioLogado() {
