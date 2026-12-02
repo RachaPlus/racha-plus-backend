@@ -20,10 +20,12 @@ public record EquilibrarTimesRequestDTO(
 
         Map<UUID, Integer> partidasJogadas,
 
-        PrioridadeEquilibrio prioridadeEquilibrio
+        PrioridadeEquilibrio prioridadeEquilibrio,
+
+        Map<UUID, String> posicoesTemporarias
 ) {
     public EquilibrarTimesRequestDTO(List<UUID> jogadoresConfirmadosIds, Integer jogadoresPorTime) {
-        this(jogadoresConfirmadosIds, jogadoresPorTime, null, null, null);
+        this(jogadoresConfirmadosIds, jogadoresPorTime, null, null, null, null);
     }
 
     public EquilibrarTimesRequestDTO(
@@ -32,6 +34,16 @@ public record EquilibrarTimesRequestDTO(
             List<List<UUID>> timesTravados,
             Map<UUID, Integer> partidasJogadas
     ) {
-        this(jogadoresConfirmadosIds, jogadoresPorTime, timesTravados, partidasJogadas, null);
+        this(jogadoresConfirmadosIds, jogadoresPorTime, timesTravados, partidasJogadas, null, null);
+    }
+
+    public EquilibrarTimesRequestDTO(
+            List<UUID> jogadoresConfirmadosIds,
+            Integer jogadoresPorTime,
+            List<List<UUID>> timesTravados,
+            Map<UUID, Integer> partidasJogadas,
+            PrioridadeEquilibrio prioridadeEquilibrio
+    ) {
+        this(jogadoresConfirmadosIds, jogadoresPorTime, timesTravados, partidasJogadas, prioridadeEquilibrio, null);
     }
 }

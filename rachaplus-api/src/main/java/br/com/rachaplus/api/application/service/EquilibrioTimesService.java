@@ -26,6 +26,7 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
@@ -79,7 +80,13 @@ public class EquilibrioTimesService {
         }
 
         int porTime = validarFormato(dto, esporte);
+        Map<UUID, Posicao> posicoesTemp = validarPosicoesTemporarias(dto.posicoesTemporarias(), esporte);
         List<RachaMember> confirmados = validarEBuscarConfirmados(rachaId, dto.jogadoresConfirmadosIds(), porTime);
+        if (!posicoesTemp.isEmpty()) {
+            confirmados = confirmados.stream()
+                    .map(m -> aplicarPosicaoTemporaria(m, posicoesTemp))
+                    .toList();
+        }
         Map<UUID, Integer> partidasPorJogador = validarPartidasJogadas(dto.partidasJogadas());
         PrioridadeEquilibrio prioridade = dto.prioridadeEquilibrio() != null
                 ? dto.prioridadeEquilibrio()
@@ -189,6 +196,52 @@ public class EquilibrioTimesService {
         }
 
         return confirmados;
+    }
+
+    private Map<UUID, Posicao> validarPosicoesTemporarias(Map<UUID, String> posicoesTemporarias, Esporte esporte) {
+        if (posicoesTemporarias == null || posicoesTemporarias.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Posicao> resultado = new LinkedHashMap<>();
+        for (var entry : posicoesTemporarias.entrySet()) {
+            UUID memberId = entry.getKey();
+            String valor = entry.getValue();
+            if (memberId == null) {
+                throw new RegraNegocioException("posicoesTemporarias", "ID do jogador não pode ser nulo");
+            }
+            if (valor == null || valor.isBlank()) {
+                throw new RegraNegocioException("posicoesTemporarias", "Posição temporária não pode ser vazia");
+            }
+            Posicao posicao;
+            try {
+                posicao = Posicao.valueOf(valor.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                posicao = null;
+            }
+            if (posicao == null || !posicao.pertenceA(esporte)) {
+                throw new RegraNegocioException("posicoesTemporarias",
+                        "Posição temporária inválida para " + esporte + ". Posições válidas: " + Posicao.doEsporte(esporte));
+            }
+            resultado.put(memberId, posicao);
+        }
+        return resultado;
+    }
+
+    private RachaMember aplicarPosicaoTemporaria(RachaMember original, Map<UUID, Posicao> posicoesTemp) {
+        Posicao posTemp = posicoesTemp.get(original.getId());
+        if (posTemp == null || posTemp == original.getPosicao()) {
+            return original;
+        }
+        // Cria cópia em memória para evitar que o dirty-checking do JPA persista a posição temporária no banco
+        RachaMember copia = new RachaMember();
+        copia.setId(original.getId());
+        copia.setRacha(original.getRacha());
+        copia.setUser(original.getUser());
+        copia.setNome(original.getNome());
+        copia.setRachaRating(original.getRachaRating());
+        copia.setRole(original.getRole());
+        copia.setPosicao(posTemp);
+        return copia;
     }
 
     private Map<UUID, Integer> validarPartidasJogadas(Map<UUID, Integer> partidasJogadas) {

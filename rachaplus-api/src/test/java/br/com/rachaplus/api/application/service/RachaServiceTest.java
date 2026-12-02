@@ -5,6 +5,7 @@ import br.com.rachaplus.api.application.dto.CreateRachaDTO;
 import br.com.rachaplus.api.application.dto.CreateRachaMemberDTO;
 import br.com.rachaplus.api.application.dto.RachaMemberResponseDTO;
 import br.com.rachaplus.api.application.dto.RachaResponseDTO;
+import br.com.rachaplus.api.application.dto.UpdateRachaMemberDTO;
 import br.com.rachaplus.api.domain.AtributoEsporte;
 import br.com.rachaplus.api.domain.Avaliacao;
 import br.com.rachaplus.api.domain.Posicao;
@@ -13,6 +14,8 @@ import br.com.rachaplus.api.domain.RachaMember;
 import br.com.rachaplus.api.domain.RachaRole;
 import br.com.rachaplus.api.domain.TipoAvaliacao;
 import br.com.rachaplus.api.domain.Usuario;
+import br.com.rachaplus.api.domain.exception.AcessoNegadoException;
+import br.com.rachaplus.api.domain.exception.RegraNegocioException;
 import br.com.rachaplus.api.domain.repository.AvaliacaoRepository;
 import br.com.rachaplus.api.domain.repository.PartidaRepository;
 import br.com.rachaplus.api.domain.repository.RachaMemberRepository;
@@ -694,5 +697,72 @@ class RachaServiceTest {
         assertEquals("Erro interno no servidor. Tente novamente mais tarde.", response.getBody());
         assertFalse(response.getBody().contains("usuarios"));
         assertFalse(response.getBody().contains("$2a$10$"));
+    }
+
+    @Test
+    void devePermitirUsuarioVinculadoAlterarPropriaPosicaoSemNomeERecalcularOvrEBloquearTerceiros() {
+        Usuario admin = logarAdmin();
+        Racha futebol = rachaService.create("Futebol", null, "FUTEBOL", admin);
+
+        Usuario jogadorUser = new Usuario();
+        jogadorUser.setId(UUID.randomUUID());
+        jogadorUser.setUsername("lucas_99");
+
+        RachaMember jogadorVinculado = new RachaMember();
+        jogadorVinculado.setId(UUID.randomUUID());
+        jogadorVinculado.setRacha(futebol);
+        jogadorVinculado.setUser(jogadorUser);
+        jogadorVinculado.setNome("lucas_99");
+        jogadorVinculado.setRole(RachaRole.PLAYER);
+        jogadorVinculado.setPosicao(Posicao.ATACANTE);
+        jogadorVinculado.setRachaRating(0.0f);
+        membersStore.add(jogadorVinculado);
+
+        rachaService.adicionarJogador(futebol.getId(), new CreateRachaMemberDTO("Carlos", "ZAGUEIRO", 3.0f), admin);
+        UUID carlosId = idDoJogador("Carlos");
+
+        // Admin dá avaliação avançada alta em FINALIZACAO e baixa em DEFESA para ATACANTE -> OVR cai ao virar ZAGUEIRO
+        RachaMemberResponseDTO avInicial = rachaService.avaliarJogador(
+                futebol.getId(),
+                jogadorVinculado.getId(),
+                new AvaliacaoDTO(TipoAvaliacao.AVANCADA, null, Map.of(
+                        "FINALIZACAO", 5.0f,
+                        "PASSE_VISAO", 3.0f,
+                        "CONTROLE_BOLA", 4.0f,
+                        "DEFESA", 1.0f,
+                        "FISICO_FORCA", 3.0f,
+                        "AGILIDADE", 4.0f
+                )),
+                admin
+        );
+        float ovrComoAtacante = avInicial.nota();
+
+        // Próprio usuário altera sua posição sem enviar nome -> permitido, mantém username e recalcula OVR
+        RachaMemberResponseDTO atualizado = rachaService.atualizarJogador(
+                futebol.getId(),
+                jogadorVinculado.getId(),
+                new UpdateRachaMemberDTO("ZAGUEIRO"),
+                jogadorUser
+        );
+        assertEquals("lucas_99", atualizado.nomeJogador());
+        assertEquals(Posicao.ZAGUEIRO, atualizado.posicao());
+        assertTrue(atualizado.nota() < ovrComoAtacante,
+                "OVR deveria cair ao trocar ATACANTE para ZAGUEIRO com DEFESA=1.0");
+
+        // Membro comum não pode editar outro jogador -> 403
+        assertThrows(AcessoNegadoException.class, () -> rachaService.atualizarJogador(
+                futebol.getId(),
+                carlosId,
+                new UpdateRachaMemberDTO("Carlão", "MEIO_CAMPISTA"),
+                jogadorUser
+        ));
+
+        // Admin editando perfil virtual com nome em branco -> 400
+        assertThrows(RegraNegocioException.class, () -> rachaService.atualizarJogador(
+                futebol.getId(),
+                carlosId,
+                new UpdateRachaMemberDTO("   ", "ATACANTE"),
+                admin
+        ));
     }
 }
