@@ -94,7 +94,7 @@ public class RachaController {
         return ResponseEntity.created(uri).body(savedMember);
     }
 
-    @Operation(summary = "Editar jogador", description = "Atualiza nome e posição de um jogador do racha (apenas admin)")
+    @Operation(summary = "Editar jogador", description = "Atualiza nome e posição de um jogador (admin) ou a própria posição oficial do usuário vinculado")
     @PutMapping("/{id}/members/{memberId}")
     public ResponseEntity<RachaMemberResponseDTO> updateMember(
             @PathVariable UUID id,

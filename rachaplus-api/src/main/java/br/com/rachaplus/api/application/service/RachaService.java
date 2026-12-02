@@ -180,13 +180,25 @@ public class RachaService {
     @Transactional
     public RachaMemberResponseDTO atualizarJogador(UUID rachaId, UUID memberId, UpdateRachaMemberDTO dto, Usuario requester) {
         Racha racha = buscarRachaOuFalhar(rachaId);
-        exigirAdmin(rachaId, requester);
+        RachaMember requesterMember = exigirMembro(rachaId, requester);
         RachaMember member = buscarMembroDoRacha(rachaId, memberId);
+
+        boolean ehAdmin = requesterMember.getRole() == RachaRole.ADMIN;
+        boolean ehProprioPerfil = member.getUser() != null && member.getUser().getId().equals(requester.getId());
+        if (!ehAdmin && !ehProprioPerfil) {
+            throw new AcessoNegadoException("Acesso negado: apenas o admin ou o próprio jogador podem editar este perfil");
+        }
 
         Posicao posicaoAnterior = member.getPosicao();
         Posicao novaPosicao = validarPosicao(dto.posicao(), racha);
 
-        member.setNome(dto.nome());
+        if (member.getUser() == null) {
+            if (dto.nome() == null || dto.nome().isBlank()) {
+                throw new RegraNegocioException("nome", "O nome do jogador é obrigatório");
+            }
+            member.setNome(dto.nome().trim());
+        }
+
         member.setPosicao(novaPosicao);
         member = rachaMemberRepository.save(member);
 

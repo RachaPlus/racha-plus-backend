@@ -374,4 +374,56 @@ class EquilibrioTimesServiceTest {
         assertEquals(3.0f, apenasNota.times().get(0).mediaNota());
         assertEquals(3.0f, apenasNota.times().get(1).mediaNota());
     }
+
+    @Test
+    void deveAplicarPosicoesTemporariasSemAlterarBancoEProtegerLiberoTemporario() {
+        Racha volei = criarRachaComAdmin("Vôlei Sessão", "VOLEI");
+        List<RachaMember> todos = new ArrayList<>();
+        // 2 Levantadores, apenas 1 Líbero oficial, e 11 Ponteiros/Centrais (um Ponteiro assumirá LIBERO temporário -> 2 Líberos no total)
+        todos.add(addJogador(volei, "Lev1", Posicao.LEVANTADOR, 4.0f));
+        todos.add(addJogador(volei, "Lev2", Posicao.LEVANTADOR, 4.0f));
+        todos.add(addJogador(volei, "Lib1", Posicao.LIBERO, 4.0f));
+        RachaMember ponteiroQueViraLibero = addJogador(volei, "PontLibTemp", Posicao.PONTEIRO, 4.0f);
+        todos.add(ponteiroQueViraLibero);
+        for (int i = 0; i < 10; i++) {
+            todos.add(addJogador(volei, "Jog" + i, i % 2 == 0 ? Posicao.PONTEIRO : Posicao.CENTRAL, 4.0f));
+        }
+
+        List<UUID> ids = todos.stream().map(RachaMember::getId).toList();
+        Map<UUID, String> posicoesTemporarias = Map.of(ponteiroQueViraLibero.getId(), "libero");
+
+        EquilibrarTimesResponseDTO resp = equilibrioService.equilibrarTimes(
+                volei.getId(),
+                new EquilibrarTimesRequestDTO(ids, 6, null, null, PrioridadeEquilibrio.POSICAO_E_NOTA, posicoesTemporarias),
+                admin
+        );
+
+        assertEquals(2, resp.times().size());
+        assertNotNull(resp.deFora());
+        assertEquals(2, resp.deFora().jogadores().size());
+
+        // Posição oficial no banco (memória persistida) NÃO pode ter mudado
+        assertEquals(Posicao.PONTEIRO, ponteiroQueViraLibero.getPosicao());
+
+        // Jogador com LIBERO temporário não pode ir para De fora e deve aparecer como LIBERO no time gerado
+        for (JogadorTimeDTO j : resp.deFora().jogadores()) {
+            assertNotEquals(ponteiroQueViraLibero.getId(), j.id(), "Líbero temporário escasso deve ser protegido de De fora");
+        }
+        JogadorTimeDTO tempNoTime = resp.times().stream()
+                .flatMap(t -> t.jogadores().stream())
+                .filter(j -> j.id().equals(ponteiroQueViraLibero.getId()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(Posicao.LIBERO, tempNoTime.posicao());
+
+        // Posição temporária inválida para o esporte -> 400 (RegraNegocioException)
+        assertThrows(RegraNegocioException.class, () -> equilibrioService.equilibrarTimes(
+                volei.getId(),
+                new EquilibrarTimesRequestDTO(
+                        ids, 6, null, null, PrioridadeEquilibrio.POSICAO_E_NOTA,
+                        Map.of(ponteiroQueViraLibero.getId(), "GOLEIRO")
+                ),
+                admin
+        ));
+    }
 }
