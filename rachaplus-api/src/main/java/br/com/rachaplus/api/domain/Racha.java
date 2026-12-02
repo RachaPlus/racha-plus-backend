@@ -33,6 +33,9 @@ public class Racha {
     @Column(name = "horario")
     private LocalTime horario;
 
+    @Column(name = "codigo_convite", unique = true, length = 32)
+    private String codigoConvite;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime dataCriacao;

@@ -13,6 +13,8 @@ import br.com.rachaplus.api.domain.exception.RegraNegocioException;
 import br.com.rachaplus.api.domain.repository.PartidaRepository;
 import br.com.rachaplus.api.domain.repository.RachaMemberRepository;
 import br.com.rachaplus.api.domain.repository.RachaRepository;
+import br.com.rachaplus.api.domain.repository.SolicitacaoEntradaRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,15 +33,26 @@ public class RachaService {
     private final RachaMemberRepository rachaMemberRepository;
     private final PartidaRepository partidaRepository;
     private final AvaliacaoService avaliacaoService;
+    private final SolicitacaoEntradaRepository solicitacaoEntradaRepository;
 
     public RachaService(RachaRepository rachaRepository,
                         RachaMemberRepository rachaMemberRepository,
                         PartidaRepository partidaRepository,
                         AvaliacaoService avaliacaoService) {
+        this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService, null);
+    }
+
+    @Autowired
+    public RachaService(RachaRepository rachaRepository,
+                        RachaMemberRepository rachaMemberRepository,
+                        PartidaRepository partidaRepository,
+                        AvaliacaoService avaliacaoService,
+                        SolicitacaoEntradaRepository solicitacaoEntradaRepository) {
         this.rachaRepository = rachaRepository;
         this.rachaMemberRepository = rachaMemberRepository;
         this.partidaRepository = partidaRepository;
         this.avaliacaoService = avaliacaoService;
+        this.solicitacaoEntradaRepository = solicitacaoEntradaRepository;
     }
 
     // ===================== RACHA =====================
@@ -194,7 +207,10 @@ public class RachaService {
             throw new RegraNegocioException("Não é possível remover o admin do racha");
         }
 
-        // Remove as avaliações recebidas antes do jogador (FK avaliado_id e @ElementCollection)
+        // Remove solicitações e avaliações recebidas antes do jogador para preservar integridade de FKs
+        if (solicitacaoEntradaRepository != null) {
+            solicitacaoEntradaRepository.deleteAllByMembroAlvoId(member.getId());
+        }
         avaliacaoService.removerAvaliacoesDoMembro(member);
         rachaMemberRepository.delete(member);
     }
