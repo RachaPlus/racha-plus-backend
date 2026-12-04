@@ -13,4 +13,6 @@ public interface VotoMvpRepository extends JpaRepository<VotoMvp, UUID> {
     List<VotoMvp> findAllByVotacaoId(UUID votacaoId);
 
     void deleteAllByCandidatoId(UUID candidatoId);
+
+    void deleteAllByVotacaoId(UUID votacaoId);
 }

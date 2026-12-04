@@ -16,9 +16,13 @@ public interface RachaMemberRepository extends JpaRepository<RachaMember, UUID> 
 
     long countByRachaId(UUID rachaId);
 
+    long countByRachaIdAndRole(UUID rachaId, RachaRole role);
+
     boolean existsByRachaIdAndUserId(UUID rachaId, UUID userId);
 
     Optional<RachaMember> findByRachaIdAndUserId(UUID rachaId, UUID userId);
 
     List<RachaMember> findAllByUserAndRole(Usuario user, RachaRole role);
+
+    void deleteAllByRachaId(UUID rachaId);
 }

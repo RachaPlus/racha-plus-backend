@@ -19,5 +19,7 @@ public interface VotacaoMvpRepository extends JpaRepository<VotacaoMvp, UUID> {
 
     List<VotacaoMvp> findAllByRachaIdAndStatus(UUID rachaId, StatusVotacaoMvp status);
 
+    List<VotacaoMvp> findAllByRachaId(UUID rachaId);
+
     List<VotacaoMvp> findAllByVencedorId(UUID vencedorId);
 }

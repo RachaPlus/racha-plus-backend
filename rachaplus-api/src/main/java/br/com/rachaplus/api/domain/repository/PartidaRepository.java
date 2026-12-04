@@ -8,4 +8,6 @@ import java.util.UUID;
 
 public interface PartidaRepository extends JpaRepository<Partida, UUID> {
     List<Partida> findAllByRachaId(UUID rachaId);
+
+    void deleteAllByRachaId(UUID rachaId);
 }

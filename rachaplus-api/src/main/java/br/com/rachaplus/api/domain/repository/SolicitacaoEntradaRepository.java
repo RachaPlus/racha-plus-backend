@@ -15,4 +15,6 @@ public interface SolicitacaoEntradaRepository extends JpaRepository<SolicitacaoE
     List<SolicitacaoEntrada> findAllByMembroAlvoIdAndStatus(UUID membroAlvoId, StatusSolicitacao status);
 
     void deleteAllByMembroAlvoId(UUID membroAlvoId);
+
+    void deleteAllByRachaId(UUID rachaId);
 }

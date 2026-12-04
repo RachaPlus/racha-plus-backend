@@ -5,6 +5,8 @@ import br.com.rachaplus.api.application.dto.CreateRachaDTO;
 import br.com.rachaplus.api.application.dto.CreateRachaMemberDTO;
 import br.com.rachaplus.api.application.dto.RachaMemberResponseDTO;
 import br.com.rachaplus.api.application.dto.RachaResponseDTO;
+import br.com.rachaplus.api.application.dto.UpdateMemberRoleDTO;
+import br.com.rachaplus.api.application.dto.UpdateRachaDTO;
 import br.com.rachaplus.api.application.dto.UpdateRachaMemberDTO;
 import br.com.rachaplus.api.application.service.RachaService;
 import br.com.rachaplus.api.domain.Usuario;
@@ -72,6 +74,23 @@ public class RachaController {
         return ResponseEntity.ok(rachaService.buscarRacha(id, user));
     }
 
+    @Operation(summary = "Editar Racha", description = "Atualiza nome e descrição de um racha (apenas admin)")
+    @PutMapping("/{id}")
+    public ResponseEntity<RachaResponseDTO> update(
+            @PathVariable UUID id,
+            @RequestBody @Valid UpdateRachaDTO dto) {
+        var user = usuarioLogado();
+        return ResponseEntity.ok(rachaService.atualizarRacha(id, dto, user));
+    }
+
+    @Operation(summary = "Excluir Racha", description = "Remove definitivamente o racha e todos os seus dados vinculados (apenas admin)")
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@PathVariable UUID id) {
+        var user = usuarioLogado();
+        rachaService.excluirRacha(id, user);
+        return ResponseEntity.noContent().build();
+    }
+
     @Operation(summary = "Listar membros do Racha", description = "Lista os membros do racha com OVR (nota), minhaNota e totalAvaliacoes")
     @GetMapping("/{id}/members")
     public ResponseEntity<List<RachaMemberResponseDTO>> listMembers(@PathVariable UUID id) {
@@ -110,6 +129,16 @@ public class RachaController {
         var user = usuarioLogado();
         rachaService.removerJogador(id, memberId, user);
         return ResponseEntity.noContent().build();
+    }
+
+    @Operation(summary = "Alterar papel do membro", description = "Promove um membro com conta vinculada para ADMIN ou rebaixa para PLAYER (apenas admin)")
+    @PatchMapping("/{id}/members/{memberId}/papel")
+    public ResponseEntity<RachaMemberResponseDTO> updateMemberRole(
+            @PathVariable UUID id,
+            @PathVariable UUID memberId,
+            @RequestBody @Valid UpdateMemberRoleDTO dto) {
+        var user = usuarioLogado();
+        return ResponseEntity.ok(rachaService.alterarPapelMembro(id, memberId, dto, user));
     }
 
     @Operation(summary = "Avaliar jogador", description = "Cria ou atualiza a avaliação (GERAL ou AVANCADA por atributos) do usuário logado para o jogador e recalcula o OVR")

@@ -8,10 +8,13 @@ import br.com.rachaplus.api.application.dto.RachaResponseDTO;
 import br.com.rachaplus.api.application.dto.UpdateRachaMemberDTO;
 import br.com.rachaplus.api.domain.AtributoEsporte;
 import br.com.rachaplus.api.domain.Avaliacao;
+import br.com.rachaplus.api.domain.Partida;
 import br.com.rachaplus.api.domain.Posicao;
 import br.com.rachaplus.api.domain.Racha;
 import br.com.rachaplus.api.domain.RachaMember;
 import br.com.rachaplus.api.domain.RachaRole;
+import br.com.rachaplus.api.domain.SessaoRacha;
+import br.com.rachaplus.api.domain.SolicitacaoEntrada;
 import br.com.rachaplus.api.domain.TipoAvaliacao;
 import br.com.rachaplus.api.domain.Usuario;
 import br.com.rachaplus.api.domain.VotacaoMvp;
@@ -23,6 +26,8 @@ import br.com.rachaplus.api.domain.repository.AvaliacaoRepository;
 import br.com.rachaplus.api.domain.repository.PartidaRepository;
 import br.com.rachaplus.api.domain.repository.RachaMemberRepository;
 import br.com.rachaplus.api.domain.repository.RachaRepository;
+import br.com.rachaplus.api.domain.repository.SessaoRachaRepository;
+import br.com.rachaplus.api.domain.repository.SolicitacaoEntradaRepository;
 import br.com.rachaplus.api.domain.repository.VotacaoMvpRepository;
 import br.com.rachaplus.api.domain.repository.VotoMvpRepository;
 import br.com.rachaplus.api.infrastructure.controller.GlobalExceptionHandler;
@@ -45,6 +50,7 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -55,6 +61,9 @@ class RachaServiceTest {
     private final Map<UUID, Racha> rachasStore = new LinkedHashMap<>();
     private final List<RachaMember> membersStore = new ArrayList<>();
     private final List<Avaliacao> avaliacoesStore = new ArrayList<>();
+    private final List<Partida> partidasStore = new ArrayList<>();
+    private final List<SolicitacaoEntrada> solicitacoesStore = new ArrayList<>();
+    private final List<SessaoRacha> sessoesStore = new ArrayList<>();
     private final List<VotacaoMvp> votacoesMvpStore = new ArrayList<>();
     private final List<VotoMvp> votosMvpStore = new ArrayList<>();
 
@@ -67,6 +76,9 @@ class RachaServiceTest {
         rachasStore.clear();
         membersStore.clear();
         avaliacoesStore.clear();
+        partidasStore.clear();
+        solicitacoesStore.clear();
+        sessoesStore.clear();
         votacoesMvpStore.clear();
         votosMvpStore.clear();
 
@@ -86,6 +98,11 @@ class RachaServiceTest {
                         yield r;
                     }
                     case "findById" -> Optional.ofNullable(rachasStore.get((UUID) args[0]));
+                    case "delete" -> {
+                        Racha r = (Racha) args[0];
+                        rachasStore.remove(r.getId());
+                        yield null;
+                    }
                     default -> throw new UnsupportedOperationException(method.getName());
                 }
         );
@@ -115,6 +132,13 @@ class RachaServiceTest {
                                 .filter(m -> m.getRacha().getId().equals(rachaId))
                                 .count();
                     }
+                    case "countByRachaIdAndRole" -> {
+                        UUID rachaId = (UUID) args[0];
+                        RachaRole role = (RachaRole) args[1];
+                        yield membersStore.stream()
+                                .filter(m -> m.getRacha().getId().equals(rachaId) && m.getRole() == role)
+                                .count();
+                    }
                     case "findAllByRachaId" -> {
                         UUID rachaId = (UUID) args[0];
                         yield membersStore.stream()
@@ -136,6 +160,10 @@ class RachaServiceTest {
                         membersStore.removeIf(existing -> existing.getId().equals(m.getId()));
                         yield null;
                     }
+                    case "deleteAllByRachaId" -> {
+                        membersStore.removeIf(m -> m.getRacha().getId().equals(args[0]));
+                        yield null;
+                    }
                     default -> throw new UnsupportedOperationException(method.getName());
                 }
         );
@@ -143,8 +171,12 @@ class RachaServiceTest {
         PartidaRepository partidaRepository = (PartidaRepository) Proxy.newProxyInstance(
                 PartidaRepository.class.getClassLoader(),
                 new Class<?>[]{PartidaRepository.class},
-                (proxy, method, args) -> {
-                    throw new UnsupportedOperationException(method.getName());
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "deleteAllByRachaId" -> {
+                        partidasStore.removeIf(p -> p.getRacha().getId().equals(args[0]));
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
                 }
         );
 
@@ -205,6 +237,17 @@ class RachaServiceTest {
                     case "findAllByVencedorId" -> votacoesMvpStore.stream()
                             .filter(v -> v.getVencedor() != null && v.getVencedor().getId().equals(args[0]))
                             .toList();
+                    case "findAllByRachaId" -> votacoesMvpStore.stream()
+                            .filter(v -> v.getRacha().getId().equals(args[0]))
+                            .toList();
+                    case "deleteAll" -> {
+                        @SuppressWarnings("unchecked")
+                        Iterable<VotacaoMvp> itens = (Iterable<VotacaoMvp>) args[0];
+                        Set<UUID> ids = new HashSet<>();
+                        for (VotacaoMvp v : itens) ids.add(v.getId());
+                        votacoesMvpStore.removeIf(v -> ids.contains(v.getId()));
+                        yield null;
+                    }
                     case "save", "saveAndFlush" -> {
                         VotacaoMvp v = (VotacaoMvp) args[0];
                         if (v.getId() == null) v.setId(UUID.randomUUID());
@@ -224,13 +267,52 @@ class RachaServiceTest {
                         votosMvpStore.removeIf(v -> v.getCandidato() != null && v.getCandidato().getId().equals(args[0]));
                         yield null;
                     }
+                    case "deleteAllByVotacaoId" -> {
+                        votosMvpStore.removeIf(v -> v.getVotacao() != null && v.getVotacao().getId().equals(args[0]));
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                }
+        );
+
+        SolicitacaoEntradaRepository solicitacaoEntradaRepository = (SolicitacaoEntradaRepository) Proxy.newProxyInstance(
+                SolicitacaoEntradaRepository.class.getClassLoader(),
+                new Class<?>[]{SolicitacaoEntradaRepository.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "deleteAllByMembroAlvoId" -> {
+                        solicitacoesStore.removeIf(s -> s.getMembroAlvo() != null && s.getMembroAlvo().getId().equals(args[0]));
+                        yield null;
+                    }
+                    case "deleteAllByRachaId" -> {
+                        solicitacoesStore.removeIf(s -> s.getRacha().getId().equals(args[0]));
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                }
+        );
+
+        SessaoRachaRepository sessaoRachaRepository = (SessaoRachaRepository) Proxy.newProxyInstance(
+                SessaoRachaRepository.class.getClassLoader(),
+                new Class<?>[]{SessaoRachaRepository.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "findAllByRachaIdOrderByFinalizadoEmDescCriadoEmDesc" -> sessoesStore.stream()
+                            .filter(s -> s.getRacha().getId().equals(args[0]))
+                            .toList();
+                    case "deleteAll" -> {
+                        @SuppressWarnings("unchecked")
+                        Iterable<SessaoRacha> itens = (Iterable<SessaoRacha>) args[0];
+                        Set<UUID> ids = new HashSet<>();
+                        for (SessaoRacha s : itens) ids.add(s.getId());
+                        sessoesStore.removeIf(s -> ids.contains(s.getId()));
+                        yield null;
+                    }
                     default -> throw new UnsupportedOperationException(method.getName());
                 }
         );
 
         AvaliacaoService avaliacaoService = new AvaliacaoService(avaliacaoRepository, rachaMemberRepository);
         rachaService = new RachaService(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService,
-                null, votacaoMvpRepository, votoMvpRepository);
+                solicitacaoEntradaRepository, votacaoMvpRepository, votoMvpRepository, sessaoRachaRepository);
         validator = Validation.buildDefaultValidatorFactory().getValidator();
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new RachaController(rachaService))
@@ -838,5 +920,158 @@ class RachaServiceTest {
         assertTrue(votosMvpStore.isEmpty());
         assertNull(votacao.getVencedor());
         assertEquals("Convidado", votacao.getVencedorNome());
+    }
+
+    @Test
+    void deveEditarRachaGerenciarMultiplosAdminsEExcluirTodasDependenciasViaHttp() throws Exception {
+        Usuario adminOriginal = logarAdmin();
+        Racha racha = rachaService.create("Pelada Antiga", "Descrição antiga", "FUTEBOL", adminOriginal);
+        RachaMember adminOriginalMember = membersStore.stream()
+                .filter(m -> m.getUser() != null && m.getUser().getId().equals(adminOriginal.getId()))
+                .findFirst().orElseThrow();
+
+        // Perfil virtual (sem conta)
+        rachaService.adicionarJogador(racha.getId(), new CreateRachaMemberDTO("Avulso", "GOLEIRO", 4.0f), adminOriginal);
+        UUID avulsoId = idDoJogador("Avulso");
+
+        // Membro com conta vinculada (PLAYER)
+        Usuario outroUser = new Usuario();
+        outroUser.setId(UUID.randomUUID());
+        outroUser.setUsername("lucas_adm");
+        RachaMember lucasMember = new RachaMember();
+        lucasMember.setId(UUID.randomUUID());
+        lucasMember.setRacha(racha);
+        lucasMember.setUser(outroUser);
+        lucasMember.setNome("lucas_adm");
+        lucasMember.setRole(RachaRole.PLAYER);
+        lucasMember.setPosicao(Posicao.ATACANTE);
+        lucasMember.setRachaRating(4.2f);
+        membersStore.add(lucasMember);
+
+        // 1. Não pode rebaixar o último ADMIN -> 400
+        mockMvc.perform(patch("/api/v1/rachas/" + racha.getId() + "/members/" + adminOriginalMember.getId() + "/papel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "papel": "PLAYER" }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        // 2. Não pode promover perfil virtual a ADMIN -> 400
+        mockMvc.perform(patch("/api/v1/rachas/" + racha.getId() + "/members/" + avulsoId + "/papel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "papel": "ADMIN" }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        // 3. Jogador comum não edita racha, não altera papel e não exclui racha -> 403
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(outroUser, null, outroUser.getAuthorities())
+        );
+        mockMvc.perform(put("/api/v1/rachas/" + racha.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "nome": "Hack", "descricao": "Desc" }
+                                """))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch("/api/v1/rachas/" + racha.getId() + "/members/" + adminOriginalMember.getId() + "/papel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "papel": "PLAYER" }
+                                """))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(delete("/api/v1/rachas/" + racha.getId()))
+                .andExpect(status().isForbidden());
+
+        // 4. Admin promove Lucas para ADMIN -> 200 e chamada idempotente -> 200
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(adminOriginal, null, adminOriginal.getAuthorities())
+        );
+        mockMvc.perform(patch("/api/v1/rachas/" + racha.getId() + "/members/" + lucasMember.getId() + "/papel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "papel": "ADMIN" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.papel").value("ADMIN"));
+
+        mockMvc.perform(patch("/api/v1/rachas/" + racha.getId() + "/members/" + lucasMember.getId() + "/papel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "papel": "ADMIN" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.papel").value("ADMIN"));
+
+        // 5. Novo ADMIN (Lucas) edita nome e descrição mantendo esporte FUTEBOL -> 200 (e nome em branco -> 400)
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(outroUser, null, outroUser.getAuthorities())
+        );
+        mockMvc.perform(put("/api/v1/rachas/" + racha.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "nome": "   ", "descricao": "Desc" }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(put("/api/v1/rachas/" + racha.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "nome": "Pelada Renovada", "descricao": "Toda quinta às 20h" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nome").value("Pelada Renovada"))
+                .andExpect(jsonPath("$.descricao").value("Toda quinta às 20h"))
+                .andExpect(jsonPath("$.esporte").value("FUTEBOL"));
+
+        // 6. Agora há 2 admins -> Lucas pode rebaixar adminOriginal para PLAYER -> 200
+        mockMvc.perform(patch("/api/v1/rachas/" + racha.getId() + "/members/" + adminOriginalMember.getId() + "/papel")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "papel": "PLAYER" }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.papel").value("PLAYER"));
+
+        // 7. Popula tabelas filhas (MVP, Sessão, Solicitação, Partida) e exclui o racha -> 204 e tudo limpo
+        VotacaoMvp vot = new VotacaoMvp();
+        vot.setId(UUID.randomUUID());
+        vot.setRacha(racha);
+        vot.setAbertaPor(outroUser);
+        votacoesMvpStore.add(vot);
+
+        VotoMvp voto = new VotoMvp();
+        voto.setId(UUID.randomUUID());
+        voto.setVotacao(vot);
+        voto.setEleitor(outroUser);
+        voto.setCandidato(lucasMember);
+        votosMvpStore.add(voto);
+
+        SessaoRacha sessao = new SessaoRacha();
+        sessao.setId(UUID.randomUUID());
+        sessao.setRacha(racha);
+        sessoesStore.add(sessao);
+
+        SolicitacaoEntrada sol = new SolicitacaoEntrada();
+        sol.setId(UUID.randomUUID());
+        sol.setRacha(racha);
+        solicitacoesStore.add(sol);
+
+        Partida partida = new Partida();
+        partida.setId(UUID.randomUUID());
+        partida.setRacha(racha);
+        partidasStore.add(partida);
+
+        mockMvc.perform(delete("/api/v1/rachas/" + racha.getId()))
+                .andExpect(status().isNoContent());
+
+        assertTrue(rachasStore.isEmpty());
+        assertTrue(membersStore.isEmpty());
+        assertTrue(avaliacoesStore.isEmpty());
+        assertTrue(votosMvpStore.isEmpty());
+        assertTrue(votacoesMvpStore.isEmpty());
+        assertTrue(sessoesStore.isEmpty());
+        assertTrue(solicitacoesStore.isEmpty());
+        assertTrue(partidasStore.isEmpty());
     }
 }
