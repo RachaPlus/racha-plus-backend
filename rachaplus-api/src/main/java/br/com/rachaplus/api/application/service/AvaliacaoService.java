@@ -219,6 +219,14 @@ public class AvaliacaoService {
         }
     }
 
+    @Transactional
+    public void removerAvaliacoesDoRacha(UUID rachaId) {
+        List<Avaliacao> avaliacoes = avaliacaoRepository.findAllByRachaId(rachaId);
+        if (!avaliacoes.isEmpty()) {
+            avaliacaoRepository.deleteAll(avaliacoes);
+        }
+    }
+
     private TipoAvaliacao resolverTipo(AvaliacaoDTO dto) {
         if (dto.tipo() != null) {
             return dto.tipo();

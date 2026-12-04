@@ -4,7 +4,9 @@ import br.com.rachaplus.api.application.dto.AvaliacaoDTO;
 import br.com.rachaplus.api.application.dto.CreateRachaMemberDTO;
 import br.com.rachaplus.api.application.dto.RachaMemberResponseDTO;
 import br.com.rachaplus.api.application.dto.RachaResponseDTO;
+import br.com.rachaplus.api.application.dto.UpdateMemberRoleDTO;
 import br.com.rachaplus.api.application.dto.UpdatePlacarDTO;
+import br.com.rachaplus.api.application.dto.UpdateRachaDTO;
 import br.com.rachaplus.api.application.dto.UpdateRachaMemberDTO;
 import br.com.rachaplus.api.domain.*;
 import br.com.rachaplus.api.domain.exception.AcessoNegadoException;
@@ -13,6 +15,7 @@ import br.com.rachaplus.api.domain.exception.RegraNegocioException;
 import br.com.rachaplus.api.domain.repository.PartidaRepository;
 import br.com.rachaplus.api.domain.repository.RachaMemberRepository;
 import br.com.rachaplus.api.domain.repository.RachaRepository;
+import br.com.rachaplus.api.domain.repository.SessaoRachaRepository;
 import br.com.rachaplus.api.domain.repository.SolicitacaoEntradaRepository;
 import br.com.rachaplus.api.domain.repository.VotacaoMvpRepository;
 import br.com.rachaplus.api.domain.repository.VotoMvpRepository;
@@ -38,12 +41,14 @@ public class RachaService {
     private final SolicitacaoEntradaRepository solicitacaoEntradaRepository;
     private final VotacaoMvpRepository votacaoMvpRepository;
     private final VotoMvpRepository votoMvpRepository;
+    private final SessaoRachaRepository sessaoRachaRepository;
 
     public RachaService(RachaRepository rachaRepository,
                         RachaMemberRepository rachaMemberRepository,
                         PartidaRepository partidaRepository,
                         AvaliacaoService avaliacaoService) {
-        this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService, null, null, null);
+        this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService,
+                null, null, null, null);
     }
 
     public RachaService(RachaRepository rachaRepository,
@@ -52,7 +57,18 @@ public class RachaService {
                         AvaliacaoService avaliacaoService,
                         SolicitacaoEntradaRepository solicitacaoEntradaRepository) {
         this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService,
-                solicitacaoEntradaRepository, null, null);
+                solicitacaoEntradaRepository, null, null, null);
+    }
+
+    public RachaService(RachaRepository rachaRepository,
+                        RachaMemberRepository rachaMemberRepository,
+                        PartidaRepository partidaRepository,
+                        AvaliacaoService avaliacaoService,
+                        SolicitacaoEntradaRepository solicitacaoEntradaRepository,
+                        VotacaoMvpRepository votacaoMvpRepository,
+                        VotoMvpRepository votoMvpRepository) {
+        this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService,
+                solicitacaoEntradaRepository, votacaoMvpRepository, votoMvpRepository, null);
     }
 
     @Autowired
@@ -62,7 +78,8 @@ public class RachaService {
                         AvaliacaoService avaliacaoService,
                         SolicitacaoEntradaRepository solicitacaoEntradaRepository,
                         VotacaoMvpRepository votacaoMvpRepository,
-                        VotoMvpRepository votoMvpRepository) {
+                        VotoMvpRepository votoMvpRepository,
+                        SessaoRachaRepository sessaoRachaRepository) {
         this.rachaRepository = rachaRepository;
         this.rachaMemberRepository = rachaMemberRepository;
         this.partidaRepository = partidaRepository;
@@ -70,6 +87,7 @@ public class RachaService {
         this.solicitacaoEntradaRepository = solicitacaoEntradaRepository;
         this.votacaoMvpRepository = votacaoMvpRepository;
         this.votoMvpRepository = votoMvpRepository;
+        this.sessaoRachaRepository = sessaoRachaRepository;
     }
 
     // ===================== RACHA =====================
@@ -130,6 +148,58 @@ public class RachaService {
                 .stream()
                 .map(RachaMember::getRacha)
                 .toList();
+    }
+
+    @Transactional
+    public RachaResponseDTO atualizarRacha(UUID rachaId, UpdateRachaDTO dto, Usuario requester) {
+        Racha racha = buscarRachaOuFalhar(rachaId);
+        exigirAdmin(rachaId, requester);
+
+        if (dto == null || dto.nome() == null || dto.nome().isBlank()) {
+            throw new RegraNegocioException("nome", "O nome do racha é obrigatório");
+        }
+
+        racha.setNome(dto.nome().trim());
+        racha.setDescricao(dto.descricao() != null && !dto.descricao().isBlank() ? dto.descricao().trim() : null);
+        Racha salvo = rachaRepository.saveAndFlush(racha);
+
+        return new RachaResponseDTO(salvo, contarMembros(rachaId));
+    }
+
+    @Transactional
+    public void excluirRacha(UUID rachaId, Usuario requester) {
+        Racha racha = buscarRachaOuFalhar(rachaId);
+        exigirAdmin(rachaId, requester);
+
+        // Limpa entidades filhas na ordem segura de FKs antes de remover o racha
+        if (votacaoMvpRepository != null) {
+            List<VotacaoMvp> votacoes = votacaoMvpRepository.findAllByRachaId(rachaId);
+            if (votoMvpRepository != null) {
+                for (VotacaoMvp votacao : votacoes) {
+                    votoMvpRepository.deleteAllByVotacaoId(votacao.getId());
+                }
+            }
+            if (!votacoes.isEmpty()) {
+                votacaoMvpRepository.deleteAll(votacoes);
+            }
+        }
+
+        if (sessaoRachaRepository != null) {
+            List<SessaoRacha> sessoes = sessaoRachaRepository
+                    .findAllByRachaIdOrderByFinalizadoEmDescCriadoEmDesc(rachaId);
+            if (!sessoes.isEmpty()) {
+                sessaoRachaRepository.deleteAll(sessoes);
+            }
+        }
+
+        if (solicitacaoEntradaRepository != null) {
+            solicitacaoEntradaRepository.deleteAllByRachaId(rachaId);
+        }
+
+        avaliacaoService.removerAvaliacoesDoRacha(rachaId);
+        partidaRepository.deleteAllByRachaId(rachaId);
+        rachaMemberRepository.deleteAllByRachaId(rachaId);
+        rachaRepository.delete(racha);
     }
 
     // ===================== MEMBROS =====================
@@ -251,6 +321,47 @@ public class RachaService {
         }
         avaliacaoService.removerAvaliacoesDoMembro(member);
         rachaMemberRepository.delete(member);
+    }
+
+    @Transactional
+    public RachaMemberResponseDTO alterarPapelMembro(UUID rachaId,
+                                                       UUID memberId,
+                                                       UpdateMemberRoleDTO dto,
+                                                       Usuario requester) {
+        buscarRachaOuFalhar(rachaId);
+        exigirAdmin(rachaId, requester);
+        RachaMember member = buscarMembroDoRacha(rachaId, memberId);
+
+        if (dto == null || dto.papel() == null || dto.papel().isBlank()) {
+            throw new RegraNegocioException("papel", "O papel do membro é obrigatório");
+        }
+
+        RachaRole novoPapel;
+        try {
+            novoPapel = RachaRole.valueOf(dto.papel().trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new RegraNegocioException("papel", "Papel inválido. Valores aceitos: ADMIN, PLAYER");
+        }
+
+        if (member.getRole() == novoPapel) {
+            return montarResposta(member, requester);
+        }
+
+        if (novoPapel == RachaRole.ADMIN && member.getUser() == null) {
+            throw new RegraNegocioException("papel", "Apenas jogadores com conta vinculada podem ser promovidos a admin");
+        }
+
+        if (novoPapel == RachaRole.PLAYER && member.getRole() == RachaRole.ADMIN) {
+            long totalAdmins = rachaMemberRepository.countByRachaIdAndRole(rachaId, RachaRole.ADMIN);
+            if (totalAdmins <= 1) {
+                throw new RegraNegocioException("papel", "O racha precisa ter pelo menos um admin");
+            }
+        }
+
+        member.setRole(novoPapel);
+        member = rachaMemberRepository.saveAndFlush(member);
+
+        return montarResposta(member, requester);
     }
 
     // ===================== AVALIAÇÃO =====================
