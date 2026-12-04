@@ -14,12 +14,17 @@ import br.com.rachaplus.api.domain.RachaMember;
 import br.com.rachaplus.api.domain.RachaRole;
 import br.com.rachaplus.api.domain.TipoAvaliacao;
 import br.com.rachaplus.api.domain.Usuario;
+import br.com.rachaplus.api.domain.VotacaoMvp;
+import br.com.rachaplus.api.domain.VotoMvp;
+import br.com.rachaplus.api.domain.StatusVotacaoMvp;
 import br.com.rachaplus.api.domain.exception.AcessoNegadoException;
 import br.com.rachaplus.api.domain.exception.RegraNegocioException;
 import br.com.rachaplus.api.domain.repository.AvaliacaoRepository;
 import br.com.rachaplus.api.domain.repository.PartidaRepository;
 import br.com.rachaplus.api.domain.repository.RachaMemberRepository;
 import br.com.rachaplus.api.domain.repository.RachaRepository;
+import br.com.rachaplus.api.domain.repository.VotacaoMvpRepository;
+import br.com.rachaplus.api.domain.repository.VotoMvpRepository;
 import br.com.rachaplus.api.infrastructure.controller.GlobalExceptionHandler;
 import br.com.rachaplus.api.infrastructure.controller.RachaController;
 import jakarta.validation.Validation;
@@ -50,6 +55,8 @@ class RachaServiceTest {
     private final Map<UUID, Racha> rachasStore = new LinkedHashMap<>();
     private final List<RachaMember> membersStore = new ArrayList<>();
     private final List<Avaliacao> avaliacoesStore = new ArrayList<>();
+    private final List<VotacaoMvp> votacoesMvpStore = new ArrayList<>();
+    private final List<VotoMvp> votosMvpStore = new ArrayList<>();
 
     private RachaService rachaService;
     private Validator validator;
@@ -60,6 +67,8 @@ class RachaServiceTest {
         rachasStore.clear();
         membersStore.clear();
         avaliacoesStore.clear();
+        votacoesMvpStore.clear();
+        votosMvpStore.clear();
 
         RachaRepository rachaRepository = (RachaRepository) Proxy.newProxyInstance(
                 RachaRepository.class.getClassLoader(),
@@ -189,8 +198,39 @@ class RachaServiceTest {
                 }
         );
 
+        VotacaoMvpRepository votacaoMvpRepository = (VotacaoMvpRepository) Proxy.newProxyInstance(
+                VotacaoMvpRepository.class.getClassLoader(),
+                new Class<?>[]{VotacaoMvpRepository.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "findAllByVencedorId" -> votacoesMvpStore.stream()
+                            .filter(v -> v.getVencedor() != null && v.getVencedor().getId().equals(args[0]))
+                            .toList();
+                    case "save", "saveAndFlush" -> {
+                        VotacaoMvp v = (VotacaoMvp) args[0];
+                        if (v.getId() == null) v.setId(UUID.randomUUID());
+                        votacoesMvpStore.removeIf(existing -> existing.getId().equals(v.getId()));
+                        votacoesMvpStore.add(v);
+                        yield v;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                }
+        );
+
+        VotoMvpRepository votoMvpRepository = (VotoMvpRepository) Proxy.newProxyInstance(
+                VotoMvpRepository.class.getClassLoader(),
+                new Class<?>[]{VotoMvpRepository.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "deleteAllByCandidatoId" -> {
+                        votosMvpStore.removeIf(v -> v.getCandidato() != null && v.getCandidato().getId().equals(args[0]));
+                        yield null;
+                    }
+                    default -> throw new UnsupportedOperationException(method.getName());
+                }
+        );
+
         AvaliacaoService avaliacaoService = new AvaliacaoService(avaliacaoRepository, rachaMemberRepository);
-        rachaService = new RachaService(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService);
+        rachaService = new RachaService(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService,
+                null, votacaoMvpRepository, votoMvpRepository);
         validator = Validation.buildDefaultValidatorFactory().getValidator();
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new RachaController(rachaService))
@@ -764,5 +804,39 @@ class RachaServiceTest {
                 new UpdateRachaMemberDTO("   ", "ATACANTE"),
                 admin
         ));
+    }
+
+    @Test
+    void deveLimparVotosEDesvincularVencedorDeMvpAoRemoverJogador() {
+        Usuario admin = logarAdmin();
+        Racha racha = rachaService.create("Futebol", null, "FUTEBOL", admin);
+        rachaService.adicionarJogador(racha.getId(), new CreateRachaMemberDTO("Convidado", "ATACANTE", 4.5f), admin);
+        UUID convidadoId = idDoJogador("Convidado");
+        RachaMember convidado = membersStore.stream().filter(m -> m.getId().equals(convidadoId)).findFirst().orElseThrow();
+
+        VotacaoMvp votacao = new VotacaoMvp();
+        votacao.setId(UUID.randomUUID());
+        votacao.setRacha(racha);
+        votacao.setAbertaPor(admin);
+        votacao.setStatus(StatusVotacaoMvp.ENCERRADA);
+        votacao.setVencedor(convidado);
+        votacao.setVencedorNome("Convidado");
+        votacao.setVencedorVotos(3);
+        votacao.setVencedorNota(4.5f);
+        votacoesMvpStore.add(votacao);
+
+        VotoMvp voto = new VotoMvp();
+        voto.setId(UUID.randomUUID());
+        voto.setVotacao(votacao);
+        voto.setEleitor(admin);
+        voto.setCandidato(convidado);
+        votosMvpStore.add(voto);
+
+        rachaService.removerJogador(racha.getId(), convidadoId, admin);
+
+        assertTrue(membersStore.stream().noneMatch(m -> m.getId().equals(convidadoId)));
+        assertTrue(votosMvpStore.isEmpty());
+        assertNull(votacao.getVencedor());
+        assertEquals("Convidado", votacao.getVencedorNome());
     }
 }

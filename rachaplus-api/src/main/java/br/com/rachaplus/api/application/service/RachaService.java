@@ -14,6 +14,8 @@ import br.com.rachaplus.api.domain.repository.PartidaRepository;
 import br.com.rachaplus.api.domain.repository.RachaMemberRepository;
 import br.com.rachaplus.api.domain.repository.RachaRepository;
 import br.com.rachaplus.api.domain.repository.SolicitacaoEntradaRepository;
+import br.com.rachaplus.api.domain.repository.VotacaoMvpRepository;
+import br.com.rachaplus.api.domain.repository.VotoMvpRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,12 +36,23 @@ public class RachaService {
     private final PartidaRepository partidaRepository;
     private final AvaliacaoService avaliacaoService;
     private final SolicitacaoEntradaRepository solicitacaoEntradaRepository;
+    private final VotacaoMvpRepository votacaoMvpRepository;
+    private final VotoMvpRepository votoMvpRepository;
 
     public RachaService(RachaRepository rachaRepository,
                         RachaMemberRepository rachaMemberRepository,
                         PartidaRepository partidaRepository,
                         AvaliacaoService avaliacaoService) {
-        this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService, null);
+        this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService, null, null, null);
+    }
+
+    public RachaService(RachaRepository rachaRepository,
+                        RachaMemberRepository rachaMemberRepository,
+                        PartidaRepository partidaRepository,
+                        AvaliacaoService avaliacaoService,
+                        SolicitacaoEntradaRepository solicitacaoEntradaRepository) {
+        this(rachaRepository, rachaMemberRepository, partidaRepository, avaliacaoService,
+                solicitacaoEntradaRepository, null, null);
     }
 
     @Autowired
@@ -47,12 +60,16 @@ public class RachaService {
                         RachaMemberRepository rachaMemberRepository,
                         PartidaRepository partidaRepository,
                         AvaliacaoService avaliacaoService,
-                        SolicitacaoEntradaRepository solicitacaoEntradaRepository) {
+                        SolicitacaoEntradaRepository solicitacaoEntradaRepository,
+                        VotacaoMvpRepository votacaoMvpRepository,
+                        VotoMvpRepository votoMvpRepository) {
         this.rachaRepository = rachaRepository;
         this.rachaMemberRepository = rachaMemberRepository;
         this.partidaRepository = partidaRepository;
         this.avaliacaoService = avaliacaoService;
         this.solicitacaoEntradaRepository = solicitacaoEntradaRepository;
+        this.votacaoMvpRepository = votacaoMvpRepository;
+        this.votoMvpRepository = votoMvpRepository;
     }
 
     // ===================== RACHA =====================
@@ -219,9 +236,18 @@ public class RachaService {
             throw new RegraNegocioException("Não é possível remover o admin do racha");
         }
 
-        // Remove solicitações e avaliações recebidas antes do jogador para preservar integridade de FKs
+        // Remove solicitações, votos/vencedor de MVP e avaliações recebidas antes do jogador para preservar FKs
         if (solicitacaoEntradaRepository != null) {
             solicitacaoEntradaRepository.deleteAllByMembroAlvoId(member.getId());
+        }
+        if (votoMvpRepository != null) {
+            votoMvpRepository.deleteAllByCandidatoId(member.getId());
+        }
+        if (votacaoMvpRepository != null) {
+            for (VotacaoMvp v : votacaoMvpRepository.findAllByVencedorId(member.getId())) {
+                v.setVencedor(null);
+                votacaoMvpRepository.save(v);
+            }
         }
         avaliacaoService.removerAvaliacoesDoMembro(member);
         rachaMemberRepository.delete(member);
